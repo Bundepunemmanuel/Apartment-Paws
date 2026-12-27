@@ -7,6 +7,7 @@
 import { STATUS } from '../config.js';
 import { webSearch, domainOf } from '../lib/search.js';
 import { askGroqForJSON, requirePlainObject } from '../lib/groq.js';
+import { askGeminiForJSON } from '../lib/gemini.js';
 import { logRun } from '../lib/log.js';
 import { recordTopicError } from '../lib/usage.js';
 
@@ -212,7 +213,8 @@ VOICE - match this direct, tactile, human cadence:
 ${VOICE_EXAMPLES.map((p, i) => `Example ${i + 1}: "${p}"`).join('\n\n')}
 
 ANTI-SLOP & EDITORIAL RULES (STRICT):
-- Write like an observant homeowner, NEVER like an AI summary. Start directly with the real physical apartment friction (hair weaving into upholstery, hind paws slipping on oak, splashed water pooling at baseboards).
+- LITERAL ACCURACY FIRST: Every sentence must be physically, literally true in a real home. NEVER invent weird metaphors or impossible physics (BAD: "wet paws make the sofa foot slide", "dog hair slides off the edge of the rug". GOOD: "wet paws track muddy prints straight from the door onto hardwood floors", "dog hair works deep into rug fibers").
+- Write like an observant homeowner, NEVER like an AI summary. Describe ordinary real messes plainly.
 - BANNED AI CLICHES: NEVER use "delve", "elevate", "seamless", "effortless", "peace of mind", "look no further", "say goodbye to", "transform your", "when it comes to", "whether you're", "in today's", "moreover", "furthermore", "additionally", "ultimately", "in conclusion", "rest assured", "here's the truth", "not just ... it's ...", "tailored", "curated".
 - NEVER use em-dashes (—) or en-dashes (–) anywhere. Use plain commas or periods.
 - NO exclamation marks, NO hype ("amazing", "game-changer", "must-have", "ultimate", "miracle").
@@ -231,7 +233,7 @@ REQUIRED STRUCTURE (~340-480 words total across paragraphs + checklist):
   - "label": 2-4 words naming the physical detail (e.g., "Tight face weave", "Wood-safe rug backing")
   - "detail": 1 solid, specific sentence explaining what to pick and what cheap flaw to avoid.
 - "meta_description": one clean sentence under 155 characters.
-- "visual_spec": 1-2 short literal sentences naming what real indoor dog or cat photo fits best (species, home surface, daylight).
+- "visual_spec": 1 short literal sentence naming a SIMPLE, real, stock-photo-friendly indoor dog or cat scene (animal + sofa/bed/rug/window/bowl/floor + natural light). Do NOT request rare tools, brooms, sprays, brushes, ramps, purifiers, or specific gadgets in the photo.
 
 Respond ONLY with JSON:
 {
@@ -263,7 +265,7 @@ ${groundingLines}`;
       await askGroqForJSON(env.GROQ_API_KEY, {
         systemPrompt,
         userPrompt,
-        temperature: attempt === 0 ? 0.58 : 0.32,
+        temperature: attempt === 0 ? 0.42 : 0.22,
         maxTokens: 1300,
       }),
       'Writer'
@@ -286,9 +288,17 @@ ${groundingLines}`;
       categorySlug: topic.category_slug,
       existingTitles: existingTitleSet,
     });
+
+    if (!styleIssues.length && attempt === 0 && env.GEMINI_API_KEY) {
+      const senseNote = await checkLiteralSense(env, candidateTitle, candidateParagraphs, candidateChecklist);
+      if (senseNote) {
+        styleIssues.push(`nonsensical or awkward phrasing: ${senseNote}`);
+      }
+    }
+
     if (!styleIssues.length) break;
 
-    userPrompt += `\n\nFIX THESE ISSUES from your previous draft: ${styleIssues.join('; ')}. Rewrite cleanly without them.`;
+    userPrompt += `\n\nFIX THESE ISSUES from your previous draft: ${styleIssues.join('; ')}. Rewrite cleanly with plain, literally true everyday sentences.`;
   }
 
   const title = normalizeProse(
@@ -345,6 +355,31 @@ ${groundingLines}`;
     .run();
 
   return { title, metaDescription, visualSpec, styleIssues, bodyText, wordCount };
+}
+
+async function checkLiteralSense(env, title, paragraphs, checklist) {
+  try {
+    const checklistText = checklist.map((c) => `- ${c.label}: ${c.detail}`).join('\n');
+    const res = await askGeminiForJSON(
+      env.GEMINI_API_KEY,
+      `You are a strict copy editor reading an apartment pet guide draft. Check ONLY for physically impossible claims, nonsensical cause-and-effect, or weird robotic AI phrasing (e.g., "wet paws make the sofa foot slide", "hair slides off the edge of the rug", "blanket of fur darts").
+
+Title: "${title}"
+Body:
+${paragraphs.join('\n\n')}
+
+Checklist:
+${checklistText}
+
+Respond ONLY with JSON: {"ok": true|false, "issue": "short sentence quoting the weird line if ok=false, else empty string"}`
+    );
+    if (res && res.ok === false && typeof res.issue === 'string' && res.issue.trim()) {
+      return res.issue.trim();
+    }
+  } catch {
+    // Non-blocking editor check
+  }
+  return null;
 }
 
 function escapeHtml(str) {

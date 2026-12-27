@@ -1,7 +1,7 @@
 // Stock Photo Selector — Agent 5 of 7 (Apartment Paws — 100% Stock-Only)
 // Strictly NEVER calls env.AI.run() / FLUX.2. Zero AI artifacts, zero Neurons.
-// Picks verified vertical indoor dog/cat photos from Pixabay (plus Openverse /
-// Wikimedia fallbacks, and Pexels/Unsplash automatically if keys are ever added).
+// Uses shared per-run caching & circuit breakers so rate limits never spam
+// providers or dump temporary 429 failures into the Review Queue.
 
 import {
   STATUS,
@@ -14,7 +14,11 @@ import {
 import { askGeminiForJSON } from '../lib/gemini.js';
 import { logRun } from '../lib/log.js';
 import { saveImage, uint8ArrayToBase64 } from '../lib/storage.js';
-import { searchStockPhotos, downloadAndFormatStockPin } from '../lib/stockPhotos.js';
+import {
+  createStockProviderState,
+  searchStockPhotos,
+  downloadAndFormatStockPin,
+} from '../lib/stockPhotos.js';
 import { enqueueForReview, recordTopicError } from '../lib/usage.js';
 
 const SPECIES_WORD_RE = {
@@ -22,6 +26,8 @@ const SPECIES_WORD_RE = {
   cat: /\b(cat|cats|kitten|tabby|kitty|calico|siamese)\b/i,
   pet: /\b(dog|dogs|puppy|cat|cats|kitten|tabby|pet)\b/i,
 };
+const UNSEARCHABLE_PROP_RE = /\b(broom|vacuum|lint|roller|brush|spray|enzyme|purifier|hepa|ramp|bin|tray|snuffle|lick|mat|guard|enclosure|scraper|deodorizer|wipes|towel)\b/gi;
+const MAX_QUERIES_PER_TOPIC = 2;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,12 +73,22 @@ export async function runImageGenerator(env, { maxPerRun = 2 } = {}) {
     return [{ info: `Nothing waiting for a stock photo this wave. Daily progress: ${usedToday}/${DAILY_POSTING_CAP}.` }];
   }
 
+  const providerState = createStockProviderState();
   const summary = [];
 
   for (const topic of pending) {
     try {
-      const result = await selectStockPhotoForTopic(env, topic);
-      if (result.noStockMatch) {
+      const result = await selectStockPhotoForTopic(env, topic, providerState);
+      if (result.rateLimited) {
+        summary.push({
+          id: topic.id,
+          title: topic.title,
+          skipped: 'stock_api_rate_limited_will_retry_next_wave',
+          providers: result.providers,
+          errors: result.errors,
+        });
+        await logRun(env, 'image_generator', topic.id, 'warn', `rate-limited (${result.errors.join('; ')}) — kept in written queue`);
+      } else if (result.noStockMatch) {
         summary.push({
           id: topic.id,
           title: topic.title,
@@ -100,7 +116,7 @@ export async function runImageGenerator(env, { maxPerRun = 2 } = {}) {
       summary.push({ id: topic.id, title: topic.title, error: err.message, stuck });
       await logRun(env, 'image_generator', topic.id, 'error', err.message);
     }
-    await sleep(1200);
+    await sleep(1400);
   }
 
   return summary;
@@ -122,11 +138,11 @@ async function buildStockQuery(env, topic, species) {
     const speciesHint = species === 'cat' ? 'cat or kitten' : species === 'dog' ? 'dog or puppy' : 'dog or cat';
     const queryResult = await askGeminiForJSON(
       env.GEMINI_API_KEY,
-      `Write 1 short stock-photo search query (2 to 4 concrete visual words) for Pixabay to find a real vertical photo for this Apartment Paws article.
+      `Write 1 short stock-photo search query (2 to 3 simple words) for Pixabay to find a cozy vertical photo for this Apartment Paws article.
 
 RULES:
-- Must include the animal (${speciesHint}) plus 1-2 simple visible home nouns (e.g. "dog sleeping sofa", "senior dog bed floor", "cat sitting window", "dog eating bowl", "corgi living room rug").
-- NEVER use abstract words like "odor", "quiet", "enrichment", "anxiety", "hair", "deposit", "joint", "comfort", "renter", or "protection" — Pixabay returns empty or unrelated photos for those.
+- Must include the animal (${speciesHint}) plus 1-2 VERY common home words only: sofa, couch, bed, rug, floor, blanket, window, bowl, pillow, home.
+- NEVER include rare products or abstract words (NO broom, brush, tray, mat, ramp, purifier, enzyme, odor, quiet, enrichment, anxiety, hair, deposit, joint, comfort, renter, protection).
 
 Title: "${topic.title}"
 Visual spec: ${topic.visual_spec || '(none)'}
@@ -136,16 +152,16 @@ Respond ONLY with JSON: {"query": "..."}`
     if (typeof queryResult.query === 'string' && queryResult.query.trim().length >= 5) {
       const cleaned = queryResult.query
         .toLowerCase()
+        .replace(UNSEARCHABLE_PROP_RE, ' ')
         .replace(/[^a-z0-9\s]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .split(' ')
-        .slice(0, 4)
+        .slice(0, 3)
         .join(' ');
-      if (SPECIES_WORD_RE[species].test(cleaned)) {
+      if (cleaned.split(' ').length >= 2 && SPECIES_WORD_RE[species].test(cleaned)) {
         return cleaned;
       }
-      return `${species === 'cat' ? 'cat' : 'dog'} ${cleaned}`.split(' ').slice(0, 4).join(' ');
     }
   } catch {
     // Keep proven category fallback query
@@ -153,36 +169,61 @@ Respond ONLY with JSON: {"query": "..."}`
   return defaultQuery;
 }
 
-async function selectStockPhotoForTopic(env, topic) {
+async function selectStockPhotoForTopic(env, topic, providerState) {
   const usedUrls = await getUsedStockUrls(env);
   const species = CATEGORY_SPECIES[topic.category_slug] || 'pet';
-  const searchQuery = await buildStockQuery(env, topic, species);
-
   const attemptIdx = Number(topic.image_attempts || 0);
   const fallbackList = CATEGORY_STOCK_FALLBACKS[topic.category_slug] || ['dog sleeping home', 'cat window home'];
-  const queriesToTry = [searchQuery, ...fallbackList.filter((q) => q !== searchQuery)];
+  const rotatedFallback = fallbackList[attemptIdx % fallbackList.length];
+
+  // Pick a broad proven query on retries so we immediately get a rich unused pool
+  const primaryQuery = attemptIdx > 0 ? rotatedFallback : await buildStockQuery(env, topic, species);
+  const queriesToTry = [primaryQuery, rotatedFallback]
+    .filter((q, idx, arr) => q && arr.indexOf(q) === idx)
+    .slice(0, MAX_QUERIES_PER_TOPIC);
 
   let pool = [];
-  let activeQuery = searchQuery;
+  let activeQuery = primaryQuery;
   let providers = [];
+  let sawRateLimit = false;
   const errors = [];
 
-  for (const q of queriesToTry) {
+  for (let i = 0; i < queriesToTry.length; i++) {
+    const q = queriesToTry[i];
+    if (i > 0) await sleep(1200);
+
     const res = await searchStockPhotos(env, q, {
-      perPage: 20,
+      perPage: 40,
       excludedUrls: usedUrls,
       species,
+      state: providerState,
     });
     providers = Array.from(new Set([...providers, ...res.providers]));
     errors.push(...res.errors);
+    if (res.rateLimited) sawRateLimit = true;
+
     if (res.candidates.length) {
       pool = res.candidates;
       activeQuery = q;
       break;
     }
+
+    // Stop immediately if providers are already rate-limiting us
+    if (res.rateLimited) break;
   }
 
   if (!pool.length) {
+    if (sawRateLimit) {
+      await env.DB
+        .prepare(`UPDATE topics SET last_error = ?, updated_at = datetime('now') WHERE id = ?`)
+        .bind(
+          `Temporary stock API rate limit (${errors.join('; ') || '429'}) — kept in written queue for next wave`,
+          topic.id
+        )
+        .run();
+      return { rateLimited: true, providers, errors };
+    }
+
     await env.DB
       .prepare(`UPDATE topics SET status = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?`)
       .bind(
@@ -238,7 +279,7 @@ async function selectStockPhotoForTopic(env, topic) {
     .run();
 
   await env.DB
-    .prepare(`UPDATE topics SET status = ?, updated_at = datetime('now') WHERE id = ?`)
+    .prepare(`UPDATE topics SET status = ?, last_error = NULL, updated_at = datetime('now') WHERE id = ?`)
     .bind(STATUS.QA_PENDING, topic.id)
     .run();
 
