@@ -97,11 +97,11 @@ function scoreCandidate(meta, species, preferredTerms = [], avoidTerms = []) {
   return score;
 }
 
-function hasAcceptableDimensions(item) {
+function hasAcceptableDimensions(item, maxRatio = 1.45) {
   if (!item.width || !item.height) return true;
   if (item.width < MIN_STOCK_WIDTH || item.height < MIN_STOCK_HEIGHT) return false;
-  // Reject extreme panoramic banners that crop badly into 2:3 vertical pins
-  return item.width / item.height <= 1.35;
+  // Allow portrait, square, and mild horizontal shots that crop cleanly into 2:3 vertical pins
+  return item.width / item.height <= maxRatio;
 }
 
 function isRateLimitError(message) {
@@ -112,7 +112,8 @@ export async function searchStockPhotos(
   env,
   query,
   {
-    perPage = 40,
+    perPage = 50,
+    page = 1,
     excludedUrls = new Set(),
     species = 'pet',
     preferredTerms = [],
@@ -181,31 +182,40 @@ export async function searchStockPhotos(
     });
   };
 
-  // 1. Keyed providers first (large page size so 1 call feeds dozens of topics)
+  // 1. Keyed providers first (portrait first for best 2:3 composition; auto-fallback to all orientations when sparse)
   const normQuery = String(query || '').toLowerCase().trim();
   for (const provider of keyedProviders) {
-    const cacheKey = `${provider}:${normQuery}`;
+    const cacheKey = `${provider}:${normQuery}:v:p${page}`;
     await runCachedProvider(provider, cacheKey, () => {
-      if (provider === 'pexels') return searchPexels(env.PEXELS_API_KEY, query, perPage);
-      if (provider === 'unsplash') return searchUnsplash(env.UNSPLASH_ACCESS_KEY, query, Math.min(perPage, 30));
-      return searchPixabay(env.PIXABAY_API_KEY, query, Math.min(perPage, 50));
+      if (provider === 'pexels') return searchPexels(env.PEXELS_API_KEY, query, perPage, page);
+      if (provider === 'unsplash') return searchUnsplash(env.UNSPLASH_ACCESS_KEY, query, Math.min(perPage, 30), page);
+      return searchPixabay(env.PIXABAY_API_KEY, query, Math.min(perPage, 50), page, 'vertical');
     });
   }
 
   let viable = filterPool(all, true);
 
-  // 2. Openverse only when keyed providers returned fewer than 2 viable photos
+  // If Pixabay vertical returned sparse unused matches, broaden ONCE to all orientations (<= 1.45 aspect kept)
+  if (viable.length < MIN_KEYED_RESULTS_BEFORE_OPENVERSE && env.PIXABAY_API_KEY && !providerState.blocked.has('pixabay')) {
+    const cacheKey = `pixabay:${normQuery}:all:p${page}`;
+    await runCachedProvider('pixabay', cacheKey, () =>
+      searchPixabay(env.PIXABAY_API_KEY, query, Math.min(perPage, 50), page, 'all')
+    );
+    viable = filterPool(all, true);
+  }
+
+  // 2. Openverse 2-word query with tall+square (~60-240 photos instead of 1-9!)
   if (viable.length < MIN_KEYED_RESULTS_BEFORE_OPENVERSE) {
-    const shortQuery = shortenQueryForNoKey(query, species);
-    await runCachedProvider('openverse', `openverse:${shortQuery}`, () =>
-      searchOpenverse(shortQuery, Math.min(perPage, 20))
+    const shortQuery = shortenQueryForNoKey(query, species, 2);
+    await runCachedProvider('openverse', `openverse:${shortQuery}:p${page}`, () =>
+      searchOpenverse(shortQuery, Math.min(perPage, 20), page)
     );
     viable = filterPool(all, true);
   }
 
   // 3. Wikimedia only when we still have zero viable photos (avoids cirrussearch bursts)
   if (!viable.length) {
-    const shortQuery = shortenQueryForNoKey(query, species);
+    const shortQuery = shortenQueryForNoKey(query, species, 2);
     await runCachedProvider('wikimedia', `wikimedia:${shortQuery}`, () =>
       searchWikimediaCommons(shortQuery, 15)
     );
@@ -249,18 +259,18 @@ export async function searchStockPhotos(
   };
 }
 
-function shortenQueryForNoKey(query, species) {
-  const stop = new Set(['the', 'and', 'for', 'with', 'that', 'from', 'your', 'one', 'small', 'apartment', 'home', 'indoor', 'quiet', 'mess', 'free', 'odor', 'protection']);
+function shortenQueryForNoKey(query, species, maxWords = 2) {
+  const stop = new Set(['the', 'and', 'for', 'with', 'that', 'from', 'your', 'one', 'small', 'apartment', 'home', 'indoor', 'quiet', 'mess', 'free', 'odor', 'protection', 'sitting', 'sleeping', 'resting', 'eating', 'drinking']);
   const words = String(query || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]+/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 2 && !stop.has(w));
-  const picked = words.length >= 2 ? words.slice(0, 3) : [species === 'cat' ? 'cat' : 'dog', 'indoor'];
+  const picked = words.length >= 2 ? words.slice(0, maxWords) : [species === 'cat' ? 'cat' : 'dog', 'home'];
   if (!picked.some((w) => w === 'dog' || w === 'cat' || w === 'pet' || w === 'puppy' || w === 'kitten')) {
     picked.unshift(species === 'cat' ? 'cat' : 'dog');
   }
-  return picked.slice(0, 3).join(' ');
+  return picked.slice(0, maxWords).join(' ');
 }
 
 async function fetchJsonWithRetry(url, headers = {}) {
@@ -284,8 +294,8 @@ async function fetchJsonWithRetry(url, headers = {}) {
   return res.json();
 }
 
-async function searchPexels(apiKey, query, perPage) {
-  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${perPage}`;
+async function searchPexels(apiKey, query, perPage, page = 1) {
+  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${perPage}&page=${page}`;
   const data = await fetchJsonWithRetry(url, { Authorization: apiKey });
   const photos = Array.isArray(data.photos) ? data.photos : [];
   return photos.map((p) => ({
@@ -300,8 +310,8 @@ async function searchPexels(apiKey, query, perPage) {
   }));
 }
 
-async function searchUnsplash(accessKey, query, perPage) {
-  const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${perPage}&content_filter=high`;
+async function searchUnsplash(accessKey, query, perPage, page = 1) {
+  const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${perPage}&page=${page}&content_filter=high`;
   const data = await fetchJsonWithRetry(url, {
     Authorization: `Client-ID ${accessKey}`,
     'Accept-Version': 'v1',
@@ -319,11 +329,11 @@ async function searchUnsplash(accessKey, query, perPage) {
   }));
 }
 
-async function searchPixabay(apiKey, query, perPage) {
+async function searchPixabay(apiKey, query, perPage, page = 1, orientation = 'vertical') {
   const url =
     `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}` +
     `&q=${encodeURIComponent(query)}` +
-    `&category=animals&image_type=photo&orientation=vertical&per_page=${perPage}&safesearch=true`;
+    `&category=animals&image_type=photo&orientation=${orientation}&per_page=${perPage}&page=${page}&safesearch=true`;
   const data = await fetchJsonWithRetry(url, { 'User-Agent': BOT_USER_AGENT });
   const hits = Array.isArray(data.hits) ? data.hits : [];
   return hits.map((p) => ({
@@ -338,10 +348,10 @@ async function searchPixabay(apiKey, query, perPage) {
   }));
 }
 
-async function searchOpenverse(query, perPage) {
+async function searchOpenverse(query, perPage, page = 1) {
   const url =
     `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}` +
-    `&page_size=${perPage}&license_type=commercial&aspect_ratio=tall&category=photograph`;
+    `&page_size=${perPage}&page=${page}&license_type=commercial&aspect_ratio=tall,square&category=photograph`;
   const data = await fetchJsonWithRetry(url, { 'User-Agent': BOT_USER_AGENT });
   const results = Array.isArray(data.results) ? data.results : [];
   return results.map((p) => {

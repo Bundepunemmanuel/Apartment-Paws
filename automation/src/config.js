@@ -16,17 +16,19 @@ export const POSTING_CAP = {
   max: 10, // safe Pinterest daily ceiling
 };
 
-// Daily target across all 5 stock-only pet boards (2 pins per wave x 4 waves = 8/day).
-// Zero AI image generation, zero Cloudflare Workers AI Neurons consumed.
+// Daily target across all 5 pet boards (2 pins per wave x 4 waves = 8/day).
+// Hybrid mode: free stock photos first (0 Neurons), Workers AI fallback only
+// when stock returns no clean match, rate-limits, or fails Blind QA retry.
 export const DAILY_POSTING_CAP = 8;
 export const DAILY_STOCK_BOARD_CAP = 8;
-export const DAILY_AI_BOARD_CAP = 0;
+export const DAILY_AI_BOARD_CAP = 8;
+export const HYBRID_AI_FALLBACK_ENABLED = true;
 
-// Legacy Neuron constants retained so /debug/usage stays backward-compatible.
+// Cloudflare Workers AI free tier: 10,000 Neurons/day (resets 00:00 UTC).
 export const NEURON_DAILY_LIMIT = 10000;
 export const NEURON_SAFETY_MARGIN = 400;
-export const MODEL_IMAGE_PRIMARY = 'stock:pixabay';
-export const MODEL_IMAGE_FALLBACK = 'stock:openverse';
+export const MODEL_IMAGE_PRIMARY = '@cf/black-forest-labs/flux-2-klein-9b';
+export const MODEL_IMAGE_FALLBACK = '@cf/black-forest-labs/flux-1-schnell';
 export const IMAGE_GEN_WIDTH = 768;
 export const IMAGE_GEN_HEIGHT = 1152;
 
@@ -110,37 +112,67 @@ export const CATEGORY_SPECIES = {
   'mess-free-feeding-odor': 'pet',
 };
 
-// Proven high-volume vertical Pixabay fallback queries per board.
+// Proven high-volume Pixabay/Openverse fallback queries per board (all locked to core board nouns).
 export const CATEGORY_STOCK_FALLBACKS = {
   'pet-hair-sofa-protection': [
-    'dog sleeping sofa home',
-    'cat sleeping couch blanket',
-    'dog couch living room',
-    'fluffy dog sofa blanket',
+    'dog sofa',
+    'cat couch',
+    'dog blanket sofa',
+    'golden retriever couch',
+    'cat sofa blanket',
+    'puppy couch home',
+    'fluffy dog sofa',
+    'dog living room rug',
+    'cat armchair blanket',
+    'white dog sofa',
   ],
   'senior-dog-joint-comfort': [
-    'old dog sleeping bed',
-    'golden retriever dog bed',
-    'dog resting floor rug',
-    'senior dog sleeping home',
+    'dog bed floor',
+    'old dog bed',
+    'golden retriever bed',
+    'senior dog sleeping',
+    'dog cushion home',
+    'labrador dog bed',
+    'dog resting rug',
+    'sleeping dog blanket',
+    'dog rug floor',
+    'older dog home',
   ],
   'apartment-dog-enrichment': [
-    'dog playing home rug',
-    'corgi dog indoor home',
-    'puppy toy living room',
-    'dog resting rug floor',
+    'dog toy rug',
+    'puppy playing floor',
+    'corgi rug home',
+    'dog playing indoor',
+    'dog chew toy',
+    'puppy toy carpet',
+    'dog treat floor',
+    'small dog playing',
+    'terrier toy home',
+    'dog living room toy',
   ],
   'cat-window-corners': [
-    'cat sitting window sun',
-    'tabby cat window home',
-    'cat scratching post indoor',
-    'cat sleeping sunlit window',
+    'cat window',
+    'tabby cat window',
+    'cat windowsill',
+    'cat scratching post',
+    'cat sunlit window',
+    'kitten window',
+    'cat sofa window',
+    'cat curtain window',
+    'calico cat window',
+    'cat living room sofa',
   ],
   'mess-free-feeding-odor': [
-    'dog eating bowl floor',
-    'cat food bowl home',
-    'pet water bowl floor',
-    'dog kitchen bowl indoor',
+    'dog bowl',
+    'cat bowl',
+    'dog eating bowl',
+    'cat food bowl',
+    'puppy eating bowl',
+    'cat drinking bowl',
+    'pet water bowl',
+    'dog food kitchen',
+    'kitten eating bowl',
+    'dog drinking water',
   ],
 };
 

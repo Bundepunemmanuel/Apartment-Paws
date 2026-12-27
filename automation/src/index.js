@@ -12,6 +12,7 @@ import { renderFeedXml } from './lib/feed.js';
 import { checkOpsPassword, createSessionCookieHeader, verifyLoginPassword } from './lib/auth.js';
 import { loadImageBase64, base64ToUint8Array } from './lib/storage.js';
 import { getConfiguredStockProviders } from './lib/stockPhotos.js';
+import { getUsageBreakdown } from './lib/usage.js';
 import { SITE_NAME, STATUS, getSiteBaseUrl } from './config.js';
 
 export default {
@@ -39,14 +40,18 @@ export default {
           .prepare('SELECT COUNT(*) as n FROM topics')
           .first();
 
+        const usage = await getUsageBreakdown(env);
+
         return Response.json({
           ok: true,
           site: SITE_NAME,
           site_base_url: getSiteBaseUrl(env),
-          mode: 'stock_only_zero_ai_images',
+          mode: 'hybrid_stock_first_ai_fallback',
           db_connected: true,
+          ai_bound: Boolean(env.AI),
           r2_bound: Boolean(env.IMAGES_BUCKET),
           stock_providers: getConfiguredStockProviders(env),
+          neuron_usage: usage,
           categories: categories.results,
           seeded_topics: topicCount.n,
           secrets_present: {
@@ -252,7 +257,7 @@ export default {
     }
 
     return new Response(
-      `${SITE_NAME} automation Worker is running (stock-only mode). Try /dashboard.`,
+      `${SITE_NAME} automation Worker is running (hybrid stock-first + AI fallback). Try /dashboard.`,
       { status: 200 }
     );
   },
@@ -355,13 +360,13 @@ function renderDashboardPage() {
 </head>
 <body>
   <h2>${SITE_NAME} — Ops Dashboard</h2>
-  <p class="sub">100% stock-only mode (Pixabay + Openverse + Wikimedia) · 8 pins/day across 4 waves · 0 AI image cost</p>
+  <p class="sub">Hybrid mode (Pixabay + Openverse + Wikimedia first, Workers AI fallback) · 8 pins/day across 4 waves</p>
   <div class="section">
     <strong>Run agents</strong>
     <button class="action" onclick="runAction('/run/topic-scout', this)">Run Topic Scout</button>
     <button class="action" onclick="runAction('/run/viability-checker', this)">Run Viability Checker</button>
     <button class="action" onclick="runAction('/run/writer', this)">Run Writer</button>
-    <button class="action" onclick="runAction('/run/image-generator', this)">Pick Stock Photos (Pixabay / Openverse)</button>
+    <button class="action" onclick="runAction('/run/image-generator', this)">Pick Stock / AI Fallback Image</button>
     <button class="action" onclick="runAction('/run/image-qa', this)">Run Blind Image QA</button>
     <button class="action" onclick="runAction('/run/assembler', this)">Run Assembler (publishes live)</button>
   </div>

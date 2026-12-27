@@ -18,8 +18,8 @@ function todayUtc() {
 
 // Estimated Workers AI Neuron cost per generation:
 // - flux-2-klein-9b: 1,363.64 Neurons for first 1 MP + 181.82 per extra MP + 181.82 per input image MP
-// - flux-2-dev: 37.50 Neurons per 512x512 output tile per step + 18.75 per 512x512 input tile per step
-export function estimateImageNeurons(model, width, height, { steps = 20, hasRefImage = false } = {}) {
+// - flux-1-schnell: 4.80 Neurons per 512x512 tile + 9.60 Neurons per tile per step (~260 safe cap for 4 steps)
+export function estimateImageNeurons(model, width, height, { steps = 4, hasRefImage = false } = {}) {
   if (model === MODEL_IMAGE_PRIMARY) {
     const mp = (width * height) / (1024 * 1024);
     const base = mp <= 1 ? 1363.64 : 1363.64 + (mp - 1) * 181.82;
@@ -27,9 +27,8 @@ export function estimateImageNeurons(model, width, height, { steps = 20, hasRefI
     return Math.ceil(base + refCost);
   }
   if (model === MODEL_IMAGE_FALLBACK) {
-    const outTiles = Math.ceil(width / 512) * Math.ceil(height / 512);
-    const inTiles = hasRefImage ? 1 : 0;
-    return Math.ceil((outTiles * 37.5 + inTiles * 18.75) * steps);
+    const outTiles = Math.max(1, Math.ceil(width / 512) * Math.ceil(height / 512));
+    return Math.ceil(outTiles * (4.8 + 9.6 * steps) * 1.15);
   }
   return 500;
 }

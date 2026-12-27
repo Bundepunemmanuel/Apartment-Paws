@@ -104,14 +104,14 @@ async function qaOne(env, topic) {
   const categoryRule = CATEGORY_VISUAL_FAIL_RULES[topic.category_slug] || '';
   const systemPrompt = `You are a strict, BLIND visual QA inspector for Apartment Paws, a practical dog and cat apartment lifestyle site using real stock photography. Judge ONLY what is visible in the pixels.
 
-NOTE ON STOCK PHOTOS: This photo does NOT need to show a specific gadget or cleaning tool (like a broom, spray, tray, or purifier). It DOES need to be ONE single, crisp, inviting, real photograph of the right pet species (dog vs cat) inside a plausible cozy home/apartment setting matching the article topic.
+NOTE ON PHOTOS: This image comes from either a real stock photo library or editorial AI photography. It does NOT need to show a brand-specific gadget or cleaning tool (like a broom or spray). It DOES need to be ONE single, crisp, inviting photograph of the right pet species (dog vs cat) inside a plausible cozy home/apartment setting matching the article topic.
 
 Inspect ALL 6 gates honestly:
-1. "subject_match" (true/false) — Is this a relevant, attractive real photograph of the right pet inside a warm home setting (sofa, bed, rug, window, bowl, floor) for the article topic? Ignore missing specific tools/gadgets.
+1. "subject_match" (true/false) — Is this a relevant, attractive photograph of the right pet inside a warm home setting (sofa, bed, rug, window, bowl, floor) for the article topic? Ignore missing minor tools/gadgets.
 2. "has_category_violation" (true/false) — Check this board rule strictly: ${categoryRule} Return true if violated (wrong species, wild animal, outdoor street/alley scene, unsanitary mess).
-3. "has_text_or_logo" (true/false) — Any overlaid text, stock watermark, big brand logo, or caption text baked into the photo. (Tiny natural collar tags or blurred background details are okay.)
-4. "has_ui_artifacts" (true/false) — ANY multi-panel collage, 2x2 grid, split-screen, stacked/tiled photos, white dividing borders separating multiple pictures, phone UI overlay, black frame bars, or screenshot chrome. Return true if the image contains more than ONE separate photo.
-5. "has_bad_quality" (true/false) — Blurry, low-res, cartoon/illustration/3D render, sterile pure-white cutout/isolated studio background with no room context, weird distortion, or visibly distressed/injured animal.
+3. "has_text_or_logo" (true/false) — Any overlaid text, stock watermark, fake gibberish packaging label, big brand logo, or caption text baked into the image. (Tiny natural collar tags or blurred background details are okay.)
+4. "has_ui_artifacts" (true/false) — ANY multi-panel collage, 2x2 grid, split-screen, stacked/tiled photos, white dividing borders separating multiple pictures, phone UI overlay, black frame bars, or screenshot chrome. Return true if the image contains more than ONE separate scene.
+5. "has_bad_quality" (true/false) — Blurry, low-res, cartoon/illustration/3D render, sterile pure-white cutout/isolated studio background with no room context, OR ANY AI anatomy defect (extra legs, merged/melted paws, crooked/duplicated ears or tail, deformed snout/eyes, floating furniture/bowls), or visibly distressed/injured animal.
 6. "has_personal_info" (true/false) — Any readable street address, phone number on a large tag, or personal mail.
 
 Set "pass": true ONLY if subject_match is true and ALL 5 negative gates (has_*) are false.
