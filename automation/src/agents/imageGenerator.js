@@ -8,6 +8,8 @@ import {
   DAILY_POSTING_CAP,
   CATEGORY_SPECIES,
   CATEGORY_STOCK_FALLBACKS,
+  CATEGORY_REQUIRED_PHOTO_TERMS,
+  CATEGORY_AVOID_PHOTO_TERMS,
   PIN_WIDTH,
   PIN_HEIGHT,
 } from '../config.js';
@@ -134,6 +136,16 @@ async function buildStockQuery(env, topic, species) {
   const defaultQuery = fallbacks[Number(topic.image_attempts || 0) % fallbacks.length];
   if (!env.GEMINI_API_KEY) return defaultQuery;
 
+  const boardMustInclude = {
+    'pet-hair-sofa-protection': 'must include "sofa", "couch", "blanket", or "rug"',
+    'senior-dog-joint-comfort': 'must include "bed", "rug", or "cushion"',
+    'apartment-dog-enrichment': 'must include "toy", "playing", or "rug"',
+    'cat-window-corners': 'must include "window", "scratching", or "sofa"',
+    'mess-free-feeding-odor': 'must include "bowl", "eating", or "food"',
+  }[topic.category_slug] || 'must include a concrete visible home noun';
+
+  const requiredTerms = CATEGORY_REQUIRED_PHOTO_TERMS[topic.category_slug] || [];
+
   try {
     const speciesHint = species === 'cat' ? 'cat or kitten' : species === 'dog' ? 'dog or puppy' : 'dog or cat';
     const queryResult = await askGeminiForJSON(
@@ -141,7 +153,8 @@ async function buildStockQuery(env, topic, species) {
       `Write 1 short stock-photo search query (2 to 3 simple words) for Pixabay to find a cozy vertical photo for this Apartment Paws article.
 
 RULES:
-- Must include the animal (${speciesHint}) plus 1-2 VERY common home words only: sofa, couch, bed, rug, floor, blanket, window, bowl, pillow, home.
+- Must include the animal (${speciesHint}) and ${boardMustInclude}.
+- NEVER drop the board's core scene word (for feeding topics, NEVER output "cat wood floor" — output "cat food bowl" or "dog eating bowl").
 - NEVER include rare products or abstract words (NO broom, brush, tray, mat, ramp, purifier, enzyme, odor, quiet, enrichment, anxiety, hair, deposit, joint, comfort, renter, protection).
 
 Title: "${topic.title}"
@@ -159,7 +172,8 @@ Respond ONLY with JSON: {"query": "..."}`
         .split(' ')
         .slice(0, 3)
         .join(' ');
-      if (cleaned.split(' ').length >= 2 && SPECIES_WORD_RE[species].test(cleaned)) {
+      const hasRequired = !requiredTerms.length || requiredTerms.some((t) => cleaned.includes(t));
+      if (cleaned.split(' ').length >= 2 && SPECIES_WORD_RE[species].test(cleaned) && hasRequired) {
         return cleaned;
       }
     }
@@ -196,6 +210,8 @@ async function selectStockPhotoForTopic(env, topic, providerState) {
       perPage: 40,
       excludedUrls: usedUrls,
       species,
+      preferredTerms: CATEGORY_REQUIRED_PHOTO_TERMS[topic.category_slug] || [],
+      avoidTerms: CATEGORY_AVOID_PHOTO_TERMS[topic.category_slug] || [],
       state: providerState,
     });
     providers = Array.from(new Set([...providers, ...res.providers]));

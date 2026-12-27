@@ -62,15 +62,37 @@ function isOfftopicCandidate(item) {
   return OFFTOPIC_EXCLUDE_RE.test(meta);
 }
 
-function scoreCandidate(meta, species) {
+function countTermHits(meta, terms) {
+  if (!meta || !terms || !terms.length) return 0;
+  const lower = meta.toLowerCase();
+  let hits = 0;
+  for (const term of terms) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) hits++;
+  }
+  return hits;
+}
+
+function scoreCandidate(meta, species, preferredTerms = [], avoidTerms = []) {
   let score = 0;
   if (!meta) return score;
   if (matchesSpecies(meta, species)) score += 4;
   else if (DOG_TERMS_RE.test(meta) || CAT_TERMS_RE.test(meta)) score += 1;
 
-  const homeMatches = meta.match(/\b(indoor|indoors|home|house|apartment|room|living room|sofa|couch|bed|blanket|rug|carpet|floor|window|windowsill|cushion|pillow|bowl|sleep|sleeping|nap|resting|cozy|warm|morning|sunlight|sun)\b/gi);
+  const prefHits = countTermHits(meta, preferredTerms);
+  const avoidHits = countTermHits(meta, avoidTerms);
+  if (prefHits > 0) {
+    score += 5 + Math.min(4, prefHits * 2);
+  } else if (preferredTerms.length) {
+    score -= 3;
+  }
+  if (avoidHits > 0 && prefHits === 0) {
+    score -= Math.min(6, avoidHits * 3);
+  }
+
+  const homeMatches = meta.match(/\b(indoor|indoors|home|house|apartment|room|living room|sofa|couch|bed|blanket|rug|carpet|floor|window|windowsill|cushion|pillow|bowl|food|eating|drinking|kitchen|sleep|sleeping|nap|resting|cozy|warm|morning|sunlight|sun)\b/gi);
   if (homeMatches) {
-    score += Math.min(5, new Set(homeMatches.map((m) => m.toLowerCase())).size);
+    score += Math.min(4, new Set(homeMatches.map((m) => m.toLowerCase())).size);
   }
   return score;
 }
@@ -89,7 +111,14 @@ function isRateLimitError(message) {
 export async function searchStockPhotos(
   env,
   query,
-  { perPage = 40, excludedUrls = new Set(), species = 'pet', state = null } = {}
+  {
+    perPage = 40,
+    excludedUrls = new Set(),
+    species = 'pet',
+    preferredTerms = [],
+    avoidTerms = [],
+    state = null,
+  } = {}
 ) {
   const providerState = state || createStockProviderState();
   const keyedProviders = [];
@@ -186,9 +215,21 @@ export async function searchStockPhotos(
     }
   }
 
+  // Prefer candidates matching the board's subject and drop blatant mismatches (e.g. sleeping pet on feeding board)
+  if (preferredTerms.length) {
+    const strongMatches = viable.filter((item) => countTermHits(getMetaText(item), preferredTerms) > 0);
+    if (strongMatches.length >= 1) {
+      viable = strongMatches;
+    } else if (avoidTerms.length) {
+      viable = viable.filter((item) => countTermHits(getMetaText(item), avoidTerms) === 0);
+    }
+  }
+
   const providerRank = { pexels: 0, unsplash: 0, pixabay: 0, openverse: 1, wikimedia: 2 };
   viable.sort((a, b) => {
-    const scoreDiff = scoreCandidate(getMetaText(b), species) - scoreCandidate(getMetaText(a), species);
+    const scoreDiff =
+      scoreCandidate(getMetaText(b), species, preferredTerms, avoidTerms) -
+      scoreCandidate(getMetaText(a), species, preferredTerms, avoidTerms);
     if (scoreDiff !== 0) return scoreDiff;
     const rankDiff = (providerRank[a.provider] ?? 3) - (providerRank[b.provider] ?? 3);
     if (rankDiff !== 0) return rankDiff;

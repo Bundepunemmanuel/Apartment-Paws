@@ -158,16 +158,32 @@ export const CATEGORY_CONSTRAINTS = {
     'the idea must contain feeding spills, protect wood floors, store kibble cleanly, or reduce indoor pet/litter odor in small rooms (silicone trays, ceramic/stainless bowls, sealed bins, HEPA/carbon purifiers, enzyme cleaning habits) — NOT outdoor kennel hosing',
 };
 
+// Tags that a stock photo MUST prefer (and penalize unrelated close-ups) per board.
+export const CATEGORY_REQUIRED_PHOTO_TERMS = {
+  'pet-hair-sofa-protection': ['sofa', 'couch', 'cushion', 'armchair', 'blanket', 'rug', 'carpet', 'furniture', 'living room'],
+  'senior-dog-joint-comfort': ['bed', 'pillow', 'cushion', 'rug', 'carpet', 'floor', 'sleeping', 'resting', 'old', 'senior'],
+  'apartment-dog-enrichment': ['toy', 'playing', 'play', 'rug', 'carpet', 'chew', 'ball', 'treat', 'puzzle', 'floor', 'living room'],
+  'cat-window-corners': ['window', 'windowsill', 'sill', 'curtain', 'sun', 'sunlight', 'scratch', 'scratching', 'tree', 'perch', 'sofa', 'couch'],
+  'mess-free-feeding-odor': ['bowl', 'food', 'eating', 'eat', 'drink', 'drinking', 'water', 'feeding', 'feed', 'dish', 'kitchen', 'dinner', 'meal'],
+};
+
+// Tags that indicate a mismatched stock photo for a specific board when required terms are absent.
+export const CATEGORY_AVOID_PHOTO_TERMS = {
+  'mess-free-feeding-odor': ['sleeping', 'sleep', 'nap', 'asleep', 'bed', 'blanket', 'pillow', 'yawning', 'close up', 'closeup'],
+  'cat-window-corners': ['bowl', 'eating', 'drinking', 'food'],
+  'apartment-dog-enrichment': ['sleeping', 'sleep', 'asleep', 'nap'],
+};
+
 // Hard visual fail checks injected into blind Image QA per category.
 export const CATEGORY_VISUAL_FAIL_RULES = {
   'pet-hair-sofa-protection':
-    'Must show a real dog or cat indoors on/near furniture, sofa, blanket, bed, or rug. Fail if it shows wild animals, cartoons, outdoor street scenes, or visible brand logos/watermarks.',
+    'Must show a real dog or cat indoors on/near furniture, sofa, couch, blanket, bed, or rug. Fail if it is a tight face close-up with no furniture/fabric visible, wild animals, cartoons, outdoor street scenes, or visible brand logos/watermarks.',
   'senior-dog-joint-comfort':
-    'Must show a real dog indoors resting/standing calmly on a bed, cushion, rug, or home floor. Fail if it shows a cat, outdoor park/street action, distressed/injured animal, cartoon, or text/watermark.',
+    'Must show a real dog indoors resting/standing calmly on a bed, cushion, rug, or home floor. Fail if it shows a cat, tight nose/face crop with no bed/floor visible, outdoor park/street action, distressed/injured animal, cartoon, or text/watermark.',
   'apartment-dog-enrichment':
-    'Must show a real dog indoors (or cozy home floor/rug/living room) playing calmly, sniffing, resting, or eating. Fail if it shows a cat, wild animal, aggressive/scary dog, cartoon, collage, or text/watermark.',
+    'Must show a real dog indoors (living room, rug, or home floor) playing calmly, sniffing, sitting alertly, or with a toy/treat. Fail if it shows a cat, sleeping close-up only, wild animal, aggressive/scary dog, cartoon, collage, or text/watermark.',
   'cat-window-corners':
-    'Must show a real cat indoors near a window, perch, sofa, scratching surface, or cozy home corner. Fail if it shows a dog, wild big cat, cartoon, outdoor street alley, or text/watermark.',
+    'Must show a real cat indoors near a window, sill, perch, sofa, scratching post, or cozy sunlit room corner. Fail if it shows a dog, tight sleeping face crop with no room context, wild big cat, cartoon, outdoor street alley, or text/watermark.',
   'mess-free-feeding-odor':
-    'Must show a real dog or cat indoors near a food/water bowl, feeding spot, tidy floor corner, or clean home interior. Fail if it looks messy/dirty/unsanitary, shows outdoor livestock, cartoon, or readable brand logos/watermarks.',
+    'Must show a real dog or cat indoors eating, drinking, or beside a food/water bowl or tidy kitchen/feeding floor corner. Fail if it shows a sleeping cat/dog close-up on a bed/blanket with NO bowl or feeding context, looks dirty/unsanitary, shows outdoor livestock, cartoon, or readable brand logos/watermarks.',
 };
