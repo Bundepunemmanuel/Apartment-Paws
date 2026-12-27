@@ -27,9 +27,11 @@ import { logRun } from '../lib/log.js';
 import { PhotonImage } from '@cf-wasm/photon/workerd';
 import { Resvg } from '@cf-wasm/resvg/workerd';
 
-const MAX_CAPTION_CHARS_PER_LINE = 22;
+const MAX_CAPTION_CHARS_PER_LINE = 18;
 const MAX_CAPTION_LINES = 2;
+const MAX_SUBTEXT_CHARS = 34;
 const CAPTION_FONT_URL = 'https://cdn.jsdelivr.net/fontsource/fonts/montserrat@latest/latin-800-normal.ttf';
+const SUBTEXT_FONT_URL = 'https://cdn.jsdelivr.net/fontsource/fonts/montserrat@latest/latin-500-normal.ttf';
 const HUB_MARKERS = {
   start: '<!-- WORKER_GUIDES_START -->',
   end: '<!-- WORKER_GUIDES_END -->',
@@ -64,6 +66,7 @@ const STARTER_GUIDE_BY_CATEGORY = {
 };
 
 let cachedFontBuffer = null;
+let cachedSubFontBuffer = null;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,7 +82,7 @@ export async function runAssembler(env, { batchSize = 10 } = {}) {
 
   const { results: pending } = await env.DB
     .prepare(
-      `SELECT t.id, t.title, t.category_slug, pc.body_html, pc.meta_description, pc.stock_credit
+      `SELECT t.id, t.title, t.category_slug, pc.body_html, pc.meta_description, pc.stock_credit, pc.image_qa_notes
        FROM topics t JOIN page_content pc ON pc.topic_id = t.id
        WHERE t.status = ? ORDER BY t.id ASC LIMIT ?`
     )
@@ -99,6 +102,8 @@ export async function runAssembler(env, { batchSize = 10 } = {}) {
         outcome: result.outcome,
         url: result.url || null,
         caption: result.caption || null,
+        subtext: result.subtext || null,
+        text_position: result.textPosition || null,
         pin_preview: result.url ? `/pin-image/${topic.id}` : null,
       });
       await logRun(env, 'assembler', topic.id, 'ok', `${result.outcome}${result.url ? ': ' + result.url : ''}`);
@@ -155,7 +160,7 @@ async function assembleOne(env, topic) {
       env,
       topic,
       bodyText,
-      'Previous caption was too long. Strictly keep EACH line under 20 characters and max 2 lines.'
+      `Previous caption was too long. Strictly keep EACH line under ${MAX_CAPTION_CHARS_PER_LINE} characters, max 2 lines.`
     );
     captionLines = wrapCaptionLines(written.caption, MAX_CAPTION_CHARS_PER_LINE, MAX_CAPTION_LINES);
   }
@@ -188,9 +193,14 @@ async function assembleOne(env, topic) {
     return { outcome: verification.missingKey ? 'caption_check_missing_key_flagged' : 'caption_mismatch_flagged' };
   }
 
+  const posMatch = String(topic.image_qa_notes || '').match(/\[pos:(top|bottom)\]/i);
+  const textPosition = posMatch ? posMatch[1].toLowerCase() : 'bottom';
   const overlayEnabled = String(env.PIN_CAPTION_OVERLAY || 'true').toLowerCase() !== 'false';
   const pinImageBase64 = overlayEnabled
-    ? await renderPinImageWithCaption(heroImageBase64, captionLines.lines)
+    ? await renderPinImageWithCaption(heroImageBase64, captionLines.lines, {
+        subtext: written.subtext,
+        position: textPosition,
+      })
     : heroImageBase64;
 
   await saveImage(env, topic.id, 'pin', pinImageBase64);
@@ -260,7 +270,13 @@ async function assembleOne(env, topic) {
     }
   }
 
-  return { outcome: 'published', url: pageUrl, caption: written.caption };
+  return {
+    outcome: 'published',
+    url: pageUrl,
+    caption: written.caption,
+    subtext: written.subtext || null,
+    textPosition,
+  };
 }
 
 async function updateCategoryHubOnGitHub(env, categorySlug, flagshipPath, latestTitle) {
@@ -368,38 +384,46 @@ async function updateSitemapOnGitHub(env, baseUrl) {
 }
 
 async function writeCaptionPackage(env, topic, bodyText, extraConstraint = '') {
-  const systemPrompt = `You write high-CTR Pinterest pin captions for Apartment Paws, a practical guide site solving everyday dog and cat problems in small apartments. The caption is rendered as bold ALL-CAPS white text at the bottom of the pin photo.
+  const systemPrompt = `You write bold, thumb-stopping Pinterest pin overlays for Apartment Paws, a practical guide site solving everyday dog and cat problems in small apartments.
 
-HARD LENGTH LIMIT:
-- Maximum 2 lines (use \\n between lines)
-- Maximum 20 characters per line (spaces included)
-- Total under 40 characters
+The overlay has 2 parts:
+1. "caption" — GIANT bold ALL-CAPS white text.
+   - EXACTLY 2 short lines separated by \\n
+   - Maximum ${MAX_CAPTION_CHARS_PER_LINE} characters PER LINE (spaces included; shorter is bolder and easier to read on mobile)
+   - Line 1 = the exact problem/pain point the owner recognizes instantly
+   - Line 2 = the clear outcome/fix they get by clicking
+   Examples:
+   - "DOG HAIR ON COUCH?\\nKEEP IT CLEAN FAST"
+   - "OLD DOG SLIPPING?\\nFIX SLICK FLOORS"
+   - "BARKING WHEN BORED?\\nCALM INDOOR GAMES"
+   - "CAT RUINING BLINDS?\\nWINDOW PERCH FIX"
+   - "WATER ALL OVER?\\nSTOP BOWL SPILLS"
+   Avoid vague slogans like "GO VERTICAL" or "SNIFF FIRST".
 
-STYLE — tight, problem-first 2-line ALL-CAPS hooks built to earn clicks from frustrated pet owners:
-Examples:
-- "FUR ON THE SOFA?\nWASHABLE FIX."
-- "OLD DOG SLIPS?\nADD TRACTION."
-- "BORED AT HOME?\nSNIFF FIRST."
-- "CLAWS ON TRIM?\nGO VERTICAL."
-- "WATER ON WOOD?\nCONTAIN IT."
+2. "subtext" — a short warm lowercase helper line (2-5 words, max ${MAX_SUBTEXT_CHARS} chars) printed smaller right under the bold headline naming the actual setup/fix.
+   Examples: "washable sofa cover", "no-slip hallway runner", "raised spill-proof tray", "suction window perch".
 
-HONESTY: every claim must match the page content — no fake cures, no clickbait lies.
+HONESTY: every claim must match the page content — no fake cures, no clickbait lies, no brands or prices.
 
-Also write a one-sentence pin description tailored for Pinterest search, and literal accessibility alt_text describing the photo.${extraConstraint ? `\n\n${extraConstraint}` : ''}
+Also write a one-sentence "pin_description" tailored for Pinterest search, and literal accessibility "alt_text" describing the photo.${extraConstraint ? `\n\n${extraConstraint}` : ''}
 
-Respond ONLY with JSON: {"caption": "LINE ONE\\nLINE TWO", "pin_description": "...", "alt_text": "..."}`;
+Respond ONLY with JSON: {"caption": "LINE ONE\\nLINE TWO", "subtext": "...", "pin_description": "...", "alt_text": "..."}`;
 
   const userPrompt = `Page title: "${topic.title}"
 Board: ${topic.category_slug}
 Page content: ${bodyText}`;
 
   const result = requirePlainObject(
-    await askGroqForJSON(env.GROQ_API_KEY, { systemPrompt, userPrompt, temperature: 0.65, maxTokens: 700 }),
+    await askGroqForJSON(env.GROQ_API_KEY, { systemPrompt, userPrompt, temperature: 0.55, maxTokens: 700 }),
     'Caption package'
   );
 
+  const rawSub = typeof result.subtext === 'string' ? result.subtext.replace(/\s+/g, ' ').trim() : '';
+  const safeSub = rawSub ? rawSub.toLowerCase().slice(0, MAX_SUBTEXT_CHARS).trim() : '';
+
   return {
     caption: typeof result.caption === 'string' && result.caption.trim() ? result.caption.trim().toUpperCase() : topic.title.toUpperCase(),
+    subtext: safeSub,
     pin_description: typeof result.pin_description === 'string' ? result.pin_description.trim() : topic.meta_description || '',
     alt_text: typeof result.alt_text === 'string' ? result.alt_text.trim() : topic.title,
   };
@@ -488,6 +512,20 @@ async function getCaptionFontBuffer() {
   return cachedFontBuffer;
 }
 
+async function getSubtextFontBuffer() {
+  if (cachedSubFontBuffer) return cachedSubFontBuffer;
+  try {
+    const res = await fetch(SUBTEXT_FONT_URL);
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength < 1024) return null;
+    cachedSubFontBuffer = bytes;
+    return cachedSubFontBuffer;
+  } catch {
+    return null;
+  }
+}
+
 function escapeXml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -497,56 +535,81 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
-async function renderPinImageWithCaption(heroImageBase64, lines) {
+async function renderPinImageWithCaption(heroImageBase64, lines, { subtext = '', position = 'bottom' } = {}) {
   const cleanLines = lines.map((l) => String(l || '').trim()).filter(Boolean).slice(0, MAX_CAPTION_LINES);
   if (!cleanLines.length) return heroImageBase64;
 
-  const fontBuffer = await getCaptionFontBuffer();
+  const [fontBuffer, subFontBuffer] = await Promise.all([
+    getCaptionFontBuffer(),
+    getSubtextFontBuffer(),
+  ]);
+  const fontBuffers = subFontBuffer ? [fontBuffer, subFontBuffer] : [fontBuffer];
 
+  const cleanSub = String(subtext || '').trim().slice(0, MAX_SUBTEXT_CHARS);
   const maxChars = Math.max(...cleanLines.map((l) => l.length), 1);
-  const fontSize = Math.min(82, Math.max(46, Math.floor(880 / (maxChars * 0.68))));
-  const lineHeight = Math.round(fontSize * 1.12);
-  const bottomPad = 68;
-  const firstY = PIN_HEIGHT - bottomPad - (cleanLines.length - 1) * lineHeight;
+  // Keep headlines bold & phone-readable while keeping clean side padding for wide caps
+  const fontSize = Math.min(92, Math.max(58, Math.floor(880 / (maxChars * 0.72))));
+  const lineHeight = Math.round(fontSize * 1.1);
+  const subFontSize = 34;
+  const subGap = cleanSub ? 48 : 0;
   const centerX = Math.round(PIN_WIDTH / 2);
-  const scrimTop = Math.round(PIN_HEIGHT * 0.64);
-  const scrimHeight = PIN_HEIGHT - scrimTop;
+
+  const isTop = position === 'top';
+  const scrimHeight = Math.round(PIN_HEIGHT * 0.44);
+  const scrimY = isTop ? 0 : PIN_HEIGHT - scrimHeight;
+  const gradY1 = isTop ? '1' : '0';
+  const gradY2 = isTop ? '0' : '1';
+
+  let firstY;
+  let subY;
+  if (isTop) {
+    firstY = 72 + Math.round(fontSize * 0.85);
+    subY = firstY + (cleanLines.length - 1) * lineHeight + subGap;
+  } else {
+    const bottomPad = 62;
+    subY = PIN_HEIGHT - bottomPad;
+    firstY = subY - subGap - (cleanLines.length - 1) * lineHeight;
+  }
 
   const textElements = cleanLines
     .map(
       (line, i) =>
-        `<text x="${centerX}" y="${firstY + i * lineHeight}" text-anchor="middle" font-family="Montserrat" font-weight="800" font-size="${fontSize}" letter-spacing="1" fill="#FFFFFF" filter="url(#shadow)">${escapeXml(line)}</text>`
+        `<text x="${centerX}" y="${firstY + i * lineHeight}" text-anchor="middle" font-family="Montserrat" font-weight="800" font-size="${fontSize}" letter-spacing="0.8" fill="#FFFFFF" filter="url(#shadow)">${escapeXml(line)}</text>`
     )
     .join('\n  ');
 
+  const subElement = cleanSub
+    ? `\n  <text x="${centerX}" y="${subY}" text-anchor="middle" font-family="Montserrat" font-weight="${subFontBuffer ? 500 : 800}" font-size="${subFontSize}" letter-spacing="0.4" fill="#E8E1D6" filter="url(#shadow)">${escapeXml(cleanSub)}</text>`
+    : '';
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PIN_WIDTH}" height="${PIN_HEIGHT}" viewBox="0 0 ${PIN_WIDTH} ${PIN_HEIGHT}">
   <defs>
-    <linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="scrim" x1="0" y1="${gradY1}" x2="0" y2="${gradY2}">
       <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
-      <stop offset="48%" stop-color="#000000" stop-opacity="0.42"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.86"/>
+      <stop offset="46%" stop-color="#000000" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.88"/>
     </linearGradient>
     <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
-      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#000000" flood-opacity="0.5"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#000000" flood-opacity="0.35"/>
     </filter>
   </defs>
   <image href="data:image/jpeg;base64,${heroImageBase64}" x="0" y="0" width="${PIN_WIDTH}" height="${PIN_HEIGHT}" preserveAspectRatio="xMidYMid slice"/>
-  <rect x="0" y="${scrimTop}" width="${PIN_WIDTH}" height="${scrimHeight}" fill="url(#scrim)"/>
-  ${textElements}
+  <rect x="0" y="${scrimY}" width="${PIN_WIDTH}" height="${scrimHeight}" fill="url(#scrim)"/>
+  ${textElements}${subElement}
 </svg>`;
 
   const resvg = await Resvg.async(svg, {
     fitTo: { mode: 'width', value: PIN_WIDTH },
     font: {
       loadSystemFonts: false,
-      fontBuffers: [fontBuffer],
+      fontBuffers,
       defaultFontFamily: 'Montserrat',
     },
   });
 
   const pngBytes = resvg.render().asPng();
   const photonImg = PhotonImage.new_from_byteslice(pngBytes);
-  const jpegBytes = photonImg.get_bytes_jpeg(86);
+  const jpegBytes = photonImg.get_bytes_jpeg(80);
   photonImg.free();
 
   return uint8ArrayToBase64(jpegBytes);

@@ -91,6 +91,7 @@ function evaluateVerdict(raw) {
       has_personal_info: hasPersonalInfo,
     },
     issues: Array.from(new Set(issues)),
+    textPosition: v.text_position === 'top' ? 'top' : 'bottom',
     reason: typeof v.reason === 'string' && v.reason.trim() ? v.reason.trim() : '(no reason given)',
   };
 }
@@ -115,6 +116,7 @@ Inspect ALL 6 gates honestly:
 6. "has_personal_info" (true/false) — Any readable street address, phone number on a large tag, or personal mail.
 
 Set "pass": true ONLY if subject_match is true and ALL 5 negative gates (has_*) are false.
+Also pick "text_position": "top" ONLY if the pet's face/head sits in the bottom third and the top third is clean space (wall, window, ceiling); otherwise choose "bottom".
 
 Respond ONLY with JSON:
 {
@@ -125,6 +127,7 @@ Respond ONLY with JSON:
   "has_ui_artifacts": true|false,
   "has_bad_quality": true|false,
   "has_personal_info": true|false,
+  "text_position": "bottom"|"top",
   "issues": ["short phrase per problem, empty if clean"],
   "reason": "1-2 sentences describing what is literally in the photo"
 }`;
@@ -153,9 +156,10 @@ Inspect the pixels honestly and report any issue.`;
 
       if (geminiVerdict && geminiVerdict.pass) {
         outcome = 'passed_auto_approved';
+        const posTag = `[pos:${geminiVerdict.textPosition === 'top' || verdict.textPosition === 'top' ? 'top' : 'bottom'}]`;
         await env.DB
           .prepare(`UPDATE page_content SET image_qa_notes = ?, updated_at = datetime('now') WHERE topic_id = ?`)
-          .bind(`AUTO-APPROVED (Groq + Gemini blind pass): ${verdict.reason}`, topic.id)
+          .bind(`AUTO-APPROVED (Groq + Gemini blind pass): ${verdict.reason} ${posTag}`, topic.id)
           .run();
         await env.DB
           .prepare(`UPDATE topics SET status = ?, updated_at = datetime('now') WHERE id = ?`)
@@ -164,9 +168,10 @@ Inspect the pixels honestly and report any issue.`;
       } else {
         outcome = geminiError ? 'passed_groq_gemini_unavailable_queued' : 'disputed_flagged_for_human';
         const status = geminiError ? STATUS.QUEUED_FOR_REVIEW : STATUS.QA_DISPUTED;
+        const posTag = `[pos:${verdict.textPosition}]`;
         const note = geminiError
-          ? `GROQ PASSED, GEMINI UNAVAILABLE (${geminiError}) — queued for review.`
-          : `GROQ PASSED, GEMINI FAILED: ${geminiVerdict.issues.join('; ')} — ${geminiVerdict.reason}`;
+          ? `GROQ PASSED, GEMINI UNAVAILABLE (${geminiError}) — queued for review. ${posTag}`
+          : `GROQ PASSED, GEMINI FAILED: ${geminiVerdict.issues.join('; ')} — ${geminiVerdict.reason} ${posTag}`;
         await env.DB
           .prepare(`UPDATE page_content SET image_qa_notes = ?, updated_at = datetime('now') WHERE topic_id = ?`)
           .bind(note, topic.id)
@@ -179,9 +184,10 @@ Inspect the pixels honestly and report any issue.`;
       }
     } else {
       outcome = 'passed_queued_for_review';
+      const posTag = `[pos:${verdict.textPosition}]`;
       await env.DB
         .prepare(`UPDATE page_content SET image_qa_notes = ?, updated_at = datetime('now') WHERE topic_id = ?`)
-        .bind(`PASSED (blind): ${verdict.reason}`, topic.id)
+        .bind(`PASSED (blind): ${verdict.reason} ${posTag}`, topic.id)
         .run();
       await env.DB
         .prepare(`UPDATE topics SET status = ?, updated_at = datetime('now') WHERE id = ?`)

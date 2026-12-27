@@ -188,7 +188,10 @@ RULES:
 3. STOCK-PHOTO FRIENDLY: Every topic must pair easily with an ordinary real indoor dog or cat photograph (e.g. a dog resting on a sofa cover, senior dog on a bed/rug, corgi sniffing on a living room rug, cat lounging in a sunlit window, dog/cat eating from a bowl on the floor). Avoid hyper-obscure gadgets that don't photograph well in normal lifestyle shots.
 4. UNBRANDED: Do NOT name specific commercial brands.
 5. ANTI-SLOP: Never propose generic roundups or hype ("Top 5", "Best", "Ultimate", "Must-Have", "Essential", "Game-Changer", "Elevate"). Pitch one specific physical setup solving one clear daily apartment pet problem.
-6. TIMING (Pinterest ~35-day lead): ${getSeasonalContext().promptHint}
+6. PROBLEM-FIRST SEARCH TITLES: Write every keyword as plain English a stressed pet owner actually types into a search bar — "[Problem] + [Pet/Spot] + [Simple Fix]", NOT product-spec jargon. Put the specific gear inside the article, not stuffed into the title.
+   Good: "How to Keep Dog Hair Off Your Couch", "Stop Dog Water Bowl Spills on Wood Floors", "Senior Dog Slipping on Hardwood Floors", "Quiet Indoor Games for Bored Apartment Dogs", "Cat Window Perch Setup for Small Apartments".
+   Bad: "Washable Silicone-Backed Couch Cover for Heavy Shedders", "Stable Silicone Feeding Mat for Apartments".
+7. TIMING (Pinterest ~35-day lead): ${getSeasonalContext().promptHint}
 
 Respond ONLY with JSON object: {"candidates": [{"keyword": "...", "rationale": "..."}]}`;
 
@@ -200,8 +203,8 @@ ${existingKeywords.map((k) => `- ${k}`).join('\n') || '(none yet)'}
 Recent research notes:
 ${researchNotes || '(none)'}
 
-Propose up to ${maxPerCategory} new single-idea, problem-first topics. Return JSON object:
-{"candidates": [{"keyword": "Washable Silicone-Backed Couch Cover for Heavy Shedders", "rationale": "One sentence why this solves real apartment pain and pairs with a dog-on-sofa photo."}]}`;
+Propose up to ${maxPerCategory} new single-idea, problem-first topics phrased the way real owners search. Return JSON object:
+{"candidates": [{"keyword": "How to Keep Dog Hair Off Your Couch Without Hiding It", "rationale": "One sentence why this solves real apartment pain and pairs with a dog-on-sofa photo."}]}`;
 
   const parsed = requirePlainObject(
     await askGroqForJSON(apiKey, { systemPrompt, userPrompt, temperature: 0.6, maxTokens: 1024 }),
