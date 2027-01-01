@@ -72,7 +72,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function runAssembler(env, { batchSize = 10 } = {}) {
+export async function runAssembler(env, { batchSize = 1 } = {}) {
   const alreadyPublishedToday = await countPublishedToday(env);
   const remainingToday = DAILY_POSTING_CAP - alreadyPublishedToday;
 
@@ -160,9 +160,21 @@ async function assembleOne(env, topic) {
       env,
       topic,
       bodyText,
-      `Previous caption was too long. Strictly keep EACH line under ${MAX_CAPTION_CHARS_PER_LINE} characters, max 2 lines.`
+      `Previous caption was too long and would be cut off. Strictly write EXACTLY 2 short complete lines, EACH line under ${MAX_CAPTION_CHARS_PER_LINE} characters (2-3 short words per line).`
     );
     captionLines = wrapCaptionLines(written.caption, MAX_CAPTION_CHARS_PER_LINE, MAX_CAPTION_LINES);
+  }
+  if (captionLines.overflowed) {
+    const cleanFallback = topic.category_slug === 'mess-free-feeding-odor'
+      ? ['STOP BOWL MESS?', 'CONTAIN IT FAST']
+      : topic.category_slug === 'cat-window-corners'
+      ? ['CAT ON THE SILL?', 'SAFER WINDOW SPOT']
+      : topic.category_slug === 'senior-dog-joint-comfort'
+      ? ['OLD DOG SLIPPING?', 'FIX SLICK FLOORS']
+      : topic.category_slug === 'apartment-dog-enrichment'
+      ? ['DOG BORED INSIDE?', 'CALM INDOOR PLAY']
+      : ['FUR ON THE SOFA?', 'KEEP IT CLEAN'];
+    captionLines = { lines: cleanFallback, overflowed: false };
   }
   const safeCaption = captionLines.lines.join('\n');
 
@@ -459,16 +471,19 @@ Respond ONLY with JSON: {"match": true|false, "reason": "one sentence"}`;
 }
 
 export function wrapCaptionLines(rawText, maxChars = MAX_CAPTION_CHARS_PER_LINE, maxLines = MAX_CAPTION_LINES) {
-  const words = String(rawText || '')
-    .replace(/\n+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase()
-    .split(' ')
+  const rawLines = String(rawText || '')
+    .split(/\r?\n+/)
+    .map((l) => l.replace(/\s+/g, ' ').trim().toUpperCase())
     .filter(Boolean);
 
-  if (!words.length) return { lines: [''], overflowed: false };
+  if (!rawLines.length) return { lines: [''], overflowed: false };
 
+  // Preserve intentional 2-line breaks when each line already fits
+  if (rawLines.length <= maxLines && rawLines.every((l) => l.length <= maxChars)) {
+    return { lines: rawLines, overflowed: false };
+  }
+
+  const words = rawLines.join(' ').split(' ').filter(Boolean);
   const lines = [];
   let current = '';
   let overflowed = false;

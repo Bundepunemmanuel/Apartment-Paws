@@ -13,7 +13,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function runViabilityChecker(env, { maxPerRun = 2 } = {}) {
+export async function runViabilityChecker(env, { maxPerRun = 5 } = {}) {
   // Prioritize boards with fewer viable/published items so all 5 stay balanced
   const { results: pending } = await env.DB
     .prepare(
@@ -137,7 +137,7 @@ Respond ONLY with JSON: {"search_concept": "...", "product_search_query": "..."}
 Check in THIS order. The first one that fails decides the verdict:
 STEP A — CATEGORY FIT: ${categoryConstraint}. Reject as "rejected_off_category" if it does not genuinely fit.
 STEP B — REALITY: Use PRODUCT SEARCH results. Reject as "rejected_not_real" if this product/setup does not genuinely exist or makes unsafe/medical cure claims.
-STEP C — DEMAND: Use autocomplete evidence. Reject as "rejected_no_volume" only if clearly dead (blocked/empty is neutral).
+STEP C — DEMAND: Use autocomplete evidence. Empty or blocked autocomplete is STRICTLY NEUTRAL (never reject just because autocomplete returned nothing for a narrow phrase). Reject as "rejected_no_volume" ONLY if autocomplete returned unrelated garbage or the problem itself makes zero sense for real apartment pet owners.
 STEP D — SATURATION: Use EXACT-TITLE results. Reject as "rejected_saturated" only if dominated by strong pages with this exact title/angle.
 
 Otherwise mark "viable". If genuinely ambiguous, mark "needs_manual_check".
@@ -173,10 +173,20 @@ ${saturationLines}`;
     STATUS.REJECTED_NO_VOLUME,
     STATUS.REJECTED_SATURATED,
   ];
-  const status = allowed.includes(verdict.status) ? verdict.status : STATUS.NEEDS_MANUAL_CHECK;
-  const reason = typeof verdict.reason === 'string' && verdict.reason.trim()
+  let status = allowed.includes(verdict.status) ? verdict.status : STATUS.NEEDS_MANUAL_CHECK;
+  let reason = typeof verdict.reason === 'string' && verdict.reason.trim()
     ? verdict.reason.trim()
     : 'Malformed or empty verdict — routed to manual check';
+
+  // Enforce the empty-autocomplete-is-neutral rule in code so valid pet problems
+  // aren't killed just because long/specific phrases returned 0 autocomplete hits.
+  if (
+    status === STATUS.REJECTED_NO_VOLUME &&
+    (autocompleteInfo.status === 'blocked_or_unavailable' || autocompleteInfo.status === 'reachable_but_empty')
+  ) {
+    status = STATUS.VIABLE;
+    reason = `Passed reality & category checks; autocomplete was ${autocompleteInfo.status} (treated as neutral).`;
+  }
 
   const realityEvidence = toEvidence(realityResults, 4);
   const saturationEvidence = toEvidence(saturationResults, 3);

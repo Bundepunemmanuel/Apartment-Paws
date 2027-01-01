@@ -183,7 +183,9 @@ async function proposeCandidates(apiKey, { categoryName, categorySlug, existingK
   const systemPrompt = `You are the Topic Scout for Apartment Paws, a Pinterest affiliate publication solving real, everyday problems for dog and cat owners in small apartments and rentals. You propose brand-new, NARROW, single-idea page topics (one concrete setup, product type, or habit — never a roundup).
 
 RULES:
-1. REAL & SAFE: Every topic must involve real, widely sold pet gear or sound everyday habits. Never give veterinary medical claims, cure promises, toxic home remedies, or unsafe unsupervised advice (e.g., never tell owners to leave dogs alone with loose fabric chews or mount perches without checking glass).
+1. REAL, WIDELY SOLD & SAFE: Every topic MUST use real, common pet gear sold in ordinary pet stores AND a physically realistic scenario (never "dog sliding off a kitchen island counter" or invented gadgets like "self-draining silicone bowl base", "clip-on sofa feeding tray", or "flip-open counter treat box").
+   Stick to proven gear such as: washable quilted sofa cover, furniture throw, rubber-backed runner rug, orthopedic foam dog bed, low pet stairs/ramp, snuffle mat, slow-feeder bowl, rubber chew toy, donut calming bed, suction window hammock, sisal scratching post, felt/vinyl corner guard, window sill perch/cover, lipped silicone feeding mat, raised ceramic bowl, litter-trapping mat, carbon air purifier.
+   Never give veterinary medical claims, cure promises, toxic home remedies, or unsafe unsupervised advice.
 2. CATEGORY FIT: Strictly match this category constraint: ${categoryConstraint}
 3. STOCK-PHOTO FRIENDLY: Every topic must pair easily with an ordinary real indoor dog or cat photograph (e.g. a dog resting on a sofa cover, senior dog on a bed/rug, corgi sniffing on a living room rug, cat lounging in a sunlit window, dog/cat eating from a bowl on the floor). Avoid hyper-obscure gadgets that don't photograph well in normal lifestyle shots.
 4. UNBRANDED: Do NOT name specific commercial brands.

@@ -269,7 +269,7 @@ export default {
       '0 10,14,18,22 * * *': [
         'viability_and_writer_wave',
         async () => {
-          const viabilityResult = await runViabilityChecker(env, { maxPerRun: 2 });
+          const viabilityResult = await runViabilityChecker(env, { maxPerRun: 5 });
           const writerResult = await runWriter(env, { maxPerRun: 2 });
           return { viability_checker: viabilityResult, writer: writerResult };
         },
@@ -279,7 +279,15 @@ export default {
         'image_qa_and_assembler_wave',
         async () => {
           const qaResult = await runImageQA(env, { batchSize: 3 });
-          const assemblerResult = await runAssembler(env, { batchSize: 3 });
+          const assemblerResult = await runAssembler(env, { batchSize: 1 });
+          return { image_qa: qaResult, assembler: assemblerResult };
+        },
+      ],
+      '45 10,14,18,22 * * *': [
+        'image_qa_and_assembler_second_wave',
+        async () => {
+          const qaResult = await runImageQA(env, { batchSize: 2 });
+          const assemblerResult = await runAssembler(env, { batchSize: 1 });
           return { image_qa: qaResult, assembler: assemblerResult };
         },
       ],
